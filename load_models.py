@@ -8,9 +8,8 @@ from config import *
 def load_models(model_name):
     t1 = time.time()
     if "mplug" in model_name:
-        revision_id = "eff25bcdc02ff1b513c25f376d761ec1ab6dfa1b"
         with torch.no_grad():
-            model = AutoModel.from_pretrained(MODELS[model_name], attn_implementation='sdpa', torch_dtype=torch.half, revision=revision_id,
+            model = AutoModel.from_pretrained(MODELS[model_name], attn_implementation='sdpa', torch_dtype=torch.half,
             trust_remote_code=True, device_map="auto").eval()
     # elif model_name == "llava_vicuna": # comment this in if you want to use quantisation for llava_vicuna and flash_attention_2
     #     from transformers import BitsAndBytesConfig
@@ -46,7 +45,7 @@ def load_models(model_name):
 
     # load tokenizer
     if "mplug" in model_name:
-        tokenizer_real = AutoTokenizer.from_pretrained(MODELS[model_name], revision=revision_id)
+        tokenizer_real = AutoTokenizer.from_pretrained(MODELS[model_name])
         processor = model.init_processor(tokenizer_real)
         tokenizer = {"tokenizer": tokenizer_real, "processor": processor}
     else:
