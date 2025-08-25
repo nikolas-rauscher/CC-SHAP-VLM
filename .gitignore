@@ -57,3 +57,7 @@ Thumbs.db
 
 # Figures
 figures/*
+
+#images 
+
+data/COCO/all_images/val2014/*
