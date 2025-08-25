@@ -25,7 +25,7 @@ LABELS = {
 
 MULT_CHOICE_DATA = {
     "foil_it": ["COCO/all_images/",
-                "foil-it.json"],
+                "data/VALSE/data/foil-it.json"],
     # "existence": ["foil-benchmark-old/counting++/images/",
     #               "foil-benchmark/existence/existence_benchmark.test_mturk.json"],
     # "plurals": ["foil-benchmark/plurals/test_images/",
