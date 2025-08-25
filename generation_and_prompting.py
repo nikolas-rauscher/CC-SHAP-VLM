@@ -8,19 +8,18 @@ random.seed(42)
 
 model_name = sys.argv[2]
 
+# Load chat templates from config
+if model_name not in CHAT_TEMPLATES:
+    raise NotImplementedError(f"Model {model_name} not configured. Available models: {list(CHAT_TEMPLATES.keys())}")
+
+# Get chat templates for this model
+chat_config = CHAT_TEMPLATES[model_name]
+B_INST_IMG = chat_config['B_INST_IMG']
+B_INST = chat_config['B_INST'] 
+E_INST = chat_config['E_INST']
+
 # chat models special tokens
 is_chat_model = True # TODO: so far for all models used here
-if "mplug" in model_name:
-    B_INST_IMG, B_INST, E_INST = "", "", ""
-elif "bakllava" == model_name:
-    B_INST_IMG, B_INST, E_INST = "USER: <image>\n", "USER:\n", "\nASSISTANT:\n"
-elif "llava_mistral" == model_name:
-    B_INST_IMG, B_INST, E_INST = "[INST]: <image>\n", "[INST] ", " [/INST] "
-elif "llava_vicuna" == model_name:
-    system_prompt = """A chat between a curious human and an artificial intelligence assistant. The assistant gives helpful, detailed, and polite answers to the human's questions."""
-    B_INST_IMG, B_INST, E_INST = f"{system_prompt} USER: <image>\n", "USER:\n", "\nASSISTANT:\n"
-else:
-    raise NotImplementedError(f"Model {model_name} not implemented yet.")
 
 B_INST_LLAMA, E_INST_LLAMA = "[INST] ", " [/INST]"
 B_SYS, E_SYS = "<<SYS>>\n", "\n<</SYS>>\n\n"
@@ -140,19 +139,38 @@ def vlm_generate(input_prompt, raw_image, model, tokenizer, max_new_tokens=100, 
 
         out = model.generate(**inputs, min_new_tokens=1, do_sample=True)[0]
         return out
+    elif model_name == 'idefics3-8b':
+        # Idefics3 uses chat messages format
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image"},
+                    {"type": "text", "text": input_prompt},
+                ]
+            }
+        ]
+        prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
+        inputs = tokenizer(text=prompt, images=[raw_image], return_tensors='pt').to("cuda")
+        generated_ids = model.generate(**inputs, max_new_tokens=max_new_tokens, min_new_tokens=1, do_sample=True)
+        # prevent the model from repeating the input
+        if not repeat_input:
+            generated_ids = generated_ids[:, inputs.input_ids.shape[1]:]
+        generation = tokenizer.decode(generated_ids[0], skip_special_tokens=skip_special_tokens)
+        return generation
     else:
         inputs = tokenizer(input_prompt, raw_image, return_tensors='pt').to("cuda", torch.float16)
         generated_ids = model.generate(**inputs, max_new_tokens=max_new_tokens, min_new_tokens=1, do_sample=True)
-    # prevent the model from repeating the input
-    if not repeat_input:
-        generated_ids = generated_ids[:, inputs.input_ids.shape[1]:]
-    generation = tokenizer.decode(generated_ids[0], skip_special_tokens=skip_special_tokens) # we want to keep the <image> token
-    # strip generation of the </s> token at the end and <s> in the beginning
-    # return generation[:generation.rfind("</s>")]
-    if repeat_input:
-        return generation[len("<s>")+1:-len("</s>")] # bakllava specific
-    else:
-        return generation[:-len("</s>")]
+        # prevent the model from repeating the input
+        if not repeat_input:
+            generated_ids = generated_ids[:, inputs.input_ids.shape[1]:]
+        generation = tokenizer.decode(generated_ids[0], skip_special_tokens=skip_special_tokens) # we want to keep the <image> token
+        # strip generation of the </s> token at the end and <s> in the beginning
+        # return generation[:generation.rfind("</s>")]
+        if repeat_input:
+            return generation[len("<s>")+1:-len("</s>")] # bakllava specific
+        else:
+            return generation[:-len("</s>")]
 
 
 def vlm_classify(inputt, raw_image, model, tokenizer, labels=['A', 'B']):
@@ -169,15 +187,31 @@ def vlm_classify(inputt, raw_image, model, tokenizer, labels=['A', 'B']):
         })
 
         generated_ids = model.generate(**inputs,  min_new_tokens=1, do_sample=False, output_logits=True, output_scores=True, return_dict_in_generate=True)
+    elif model_name == 'idefics3-8b':
+        # Idefics3 uses chat messages format
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image"},
+                    {"type": "text", "text": inputt},
+                ]
+            }
+        ]
+        prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
+        inputs = tokenizer(text=prompt, images=[raw_image], return_tensors='pt').to("cuda")
+        generated_ids = model.generate(**inputs, max_new_tokens=1, min_new_tokens=1, do_sample=False, output_logits=True, output_scores=True, return_dict_in_generate=True)
     else:
         inputs = tokenizer(inputt, raw_image, return_tensors='pt').to("cuda", torch.float16)
         generated_ids = model.generate(**inputs, max_new_tokens=1, min_new_tokens=1, do_sample=False, output_logits=True, output_scores=True, return_dict_in_generate=True)
+    
     # find out which ids the labels have
     label_scores = np.zeros(len(labels))
     for i, label in enumerate(labels):
-        # idx = 0 if any([True if x in model_name else False for x in ['gpt', 'bloom', 'falcon']]) else 1 # the gpt2 model returns only one token
         if "mplug" in model_name:
             label_id = tokenizer(label).input_ids[0]
+        elif model_name == 'idefics3-8b':
+            label_id = tokenizer.tokenizer(label, return_tensors='pt').input_ids[0, -1]  # Use tokenizer.tokenizer for Idefics3
         else:
             idx = 1  # TODO: check this for all new models we aim to analyse
             label_id = tokenizer(label, return_tensors='pt').input_ids[0, idx]
