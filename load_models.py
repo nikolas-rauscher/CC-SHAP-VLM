@@ -9,7 +9,7 @@ def load_models(model_name):
     t1 = time.time()
     if "mplug" in model_name:
         with torch.no_grad():
-            model = AutoModel.from_pretrained(MODELS[model_name], attn_implementation='sdpa', torch_dtype=torch.half,
+            model = AutoModel.from_pretrained(MODELS[model_name], torch_dtype=torch.half,
             trust_remote_code=True, device_map="auto").eval()
     # elif model_name == "llava_vicuna": # comment this in if you want to use quantisation for llava_vicuna and flash_attention_2
     #     from transformers import BitsAndBytesConfig
