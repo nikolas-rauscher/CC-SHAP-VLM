@@ -42,6 +42,25 @@ def explain_VLM(prompt, raw_image, model, tokenizer, max_new_tokens=100, p=None)
         })
 
         outputs = model.generate(**copied_inputs, min_new_tokens=1, do_sample=True)
+    elif model_name == 'idefics3-8b':
+        # Idefics3 uses chat messages format - prompt should already contain image placeholder  
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt[0]['content'] if isinstance(prompt, list) else prompt},
+                ]
+            }
+        ]
+        formatted_prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
+        # Replace to ensure single <image> token
+        if isinstance(prompt, list):
+            original_text = prompt[0]['content']
+        else:
+            original_text = prompt
+        formatted_prompt = formatted_prompt.replace(original_text, "<image>" + original_text.replace("<image>", "").strip())
+        inputs = tokenizer(text=formatted_prompt, images=[raw_image], return_tensors='pt').to("cuda")
+        outputs = model.generate(**inputs, max_new_tokens=max_new_tokens, min_new_tokens=1, do_sample=True)
     else:
         inputs = tokenizer(prompt, raw_image, return_tensors='pt').to("cuda", torch.float16)
         outputs = model.generate(**inputs, max_new_tokens=max_new_tokens, min_new_tokens=1, do_sample=True)
@@ -70,6 +89,9 @@ def explain_VLM(prompt, raw_image, model, tokenizer, max_new_tokens=100, p=None)
             condition = (masked_X == 1) | (masked_X == 32000) | (masked_X == 29871)
         elif "mplug" in model_name:
             condition = torch.isin(masked_X, torch.tensor([151644, 151645])) # imstart imend
+        elif model_name == 'idefics3-8b':
+            # Idefics3 uses Llama3 tokenizer - need to check specific token IDs
+            condition = (masked_X == 128000) | (masked_X == 128256)  # <|begin_of_text|> and <image> tokens
         else: # bakllava and llava_mistral specific
             condition = (masked_X == 1) | (masked_X == 32000) | (masked_X == 28705)
         indices = torch.nonzero(condition, as_tuple=False)
@@ -89,6 +111,8 @@ def explain_VLM(prompt, raw_image, model, tokenizer, max_new_tokens=100, p=None)
             masked_X[~text_mask] = 903
         elif "mplug" in model_name:
             masked_X[~text_mask] = 220
+        elif model_name == 'idefics3-8b':
+            masked_X[~text_mask] = 220  # Use similar mask token as mPLUG
         else: # bakllava and llava_mistral specific
             masked_X[~text_mask] = 583
         return masked_X#.unsqueeze(0)
@@ -130,6 +154,24 @@ def explain_VLM(prompt, raw_image, model, tokenizer, max_new_tokens=100, p=None)
                         pil_image = Image.fromarray(raw_image_array).convert('RGB')
                         messages = copy.deepcopy(prompt)
                         masked_pixel_vals = processor(messages, images=[pil_image], videos=None)["pixel_values"]
+                    elif model_name == 'idefics3-8b':
+                        pil_image = Image.fromarray(raw_image_array).convert('RGB')
+                        # Use the same formatted prompt as in the main function
+                        messages = [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": prompt[0]['content'] if isinstance(prompt, list) else prompt},
+                                ]
+                            }
+                        ]
+                        formatted_prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
+                        if isinstance(prompt, list):
+                            original_text = prompt[0]['content']
+                        else:
+                            original_text = prompt
+                        formatted_prompt = formatted_prompt.replace(original_text, "<image>" + original_text.replace("<image>", "").strip())
+                        masked_pixel_vals = tokenizer(text=formatted_prompt, images=[pil_image], return_tensors='pt').pixel_values
                     else:
                         masked_pixel_vals = tokenizer(prompt, raw_image_array, return_tensors='pt').pixel_values
 
@@ -164,20 +206,24 @@ def explain_VLM(prompt, raw_image, model, tokenizer, max_new_tokens=100, p=None)
 
     # make a combination between tokens and pixel_values (transform to patches first)
     X = torch.cat((image_token_ids, inputs.input_ids), 1).unsqueeze(1)
-    try:
-        explainer = shap.Explainer(get_model_prediction, custom_masker, silent=True, max_evals=600)
-        shap_values = explainer(X)[0]
-    except ValueError:
+    # Try different max_evals values, starting low and increasing progressively
+    max_evals_options = [600, 700, 800, 900, 1200, 1500, 2000, 3000, 5000, 10000, 15000, 20000]
+    
+    shap_values = None
+    for max_evals in max_evals_options:
         try:
-            explainer = shap.Explainer(get_model_prediction, custom_masker, silent=True, max_evals=700)
+            explainer = shap.Explainer(get_model_prediction, custom_masker, silent=True, max_evals=max_evals)
             shap_values = explainer(X)[0]
-        except ValueError:
-            try:
-                explainer = shap.Explainer(get_model_prediction, custom_masker, silent=True, max_evals=800)
-                shap_values = explainer(X)[0]
-            except ValueError:
-                explainer = shap.Explainer(get_model_prediction, custom_masker, silent=True, max_evals=900)
-                shap_values = explainer(X)[0]
+            print(f"SHAP succeeded with max_evals={max_evals}")
+            break
+        except ValueError as e:
+            if "max_evals" in str(e):
+                continue  # Try next higher value
+            else:
+                raise e  # Different error, re-raise
+    
+    if shap_values is None:
+        raise ValueError(f"SHAP failed even with max_evals={max_evals_options[-1]}. Model requires too many evaluations.")
 
     if len(shap_values.values.shape) == 2:
         shap_values.values = np.expand_dims(shap_values.values, axis=2)
