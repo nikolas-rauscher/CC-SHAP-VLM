@@ -140,17 +140,18 @@ def vlm_generate(input_prompt, raw_image, model, tokenizer, max_new_tokens=100, 
         out = model.generate(**inputs, min_new_tokens=1, do_sample=True)[0]
         return out
     elif model_name == 'idefics3-8b':
-        # Idefics3 uses chat messages format
+        # Idefics3 uses chat messages format - input_prompt already contains image placeholder
         messages = [
             {
-                "role": "user",
+                "role": "user", 
                 "content": [
-                    {"type": "image"},
                     {"type": "text", "text": input_prompt},
                 ]
             }
         ]
         prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
+        # Replace <image> in input_prompt with proper image placeholder
+        prompt = prompt.replace(input_prompt, "<image>" + input_prompt.replace("<image>", "").strip())
         inputs = tokenizer(text=prompt, images=[raw_image], return_tensors='pt').to("cuda")
         generated_ids = model.generate(**inputs, max_new_tokens=max_new_tokens, min_new_tokens=1, do_sample=True)
         # prevent the model from repeating the input
@@ -188,17 +189,18 @@ def vlm_classify(inputt, raw_image, model, tokenizer, labels=['A', 'B']):
 
         generated_ids = model.generate(**inputs,  min_new_tokens=1, do_sample=False, output_logits=True, output_scores=True, return_dict_in_generate=True)
     elif model_name == 'idefics3-8b':
-        # Idefics3 uses chat messages format
+        # Idefics3 uses chat messages format - inputt already contains image placeholder
         messages = [
             {
                 "role": "user",
                 "content": [
-                    {"type": "image"},
                     {"type": "text", "text": inputt},
                 ]
             }
         ]
         prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
+        # Replace <image> in inputt with proper image placeholder
+        prompt = prompt.replace(inputt, "<image>" + inputt.replace("<image>", "").strip())
         inputs = tokenizer(text=prompt, images=[raw_image], return_tensors='pt').to("cuda")
         generated_ids = model.generate(**inputs, max_new_tokens=1, min_new_tokens=1, do_sample=False, output_logits=True, output_scores=True, return_dict_in_generate=True)
     else:
