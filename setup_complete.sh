@@ -43,4 +43,3 @@ cd ..
 
 # Test
 uv run python -c "import torch, transformers, spacy, slicer; print('OK')"
-uv run python run-valse-mm-shap-vlm_decoders.py foil_it mplug-owl3-2b 2 1 data/
